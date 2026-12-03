@@ -324,6 +324,8 @@ See `examples/` for complete working examples:
 - **`research_workflow.py`** — Research + writing with tool calling and TDD validation
 - **`ooda_example.py`** — Using the built-in OODA agent inside workflow states
 - **`example.py`** — Running a smolagents CodeAgent inside a workflow state
+- **`openhands_state.py`** — Delegating a coding task to the OpenHands SDK
+  inside a workflow state (Python >= 3.12)
 
 ## Claude Code Integration
 

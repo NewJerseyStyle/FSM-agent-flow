@@ -96,10 +96,11 @@ final result and validates key results, so the agent engine is swappable.
 
 ## Recommendation
 
-1. Keep smolagents as the supported baseline example (done).
+1. Keep smolagents as the supported baseline example (done,
+   `examples/example.py`).
 2. Add OpenHands SDK as the second, "complex business development"
    example — official in-process Python API, optional extra, py>=3.12
-   documented in the example's header.
+   documented in the example's header. (Done: `examples/openhands_state.py`.)
 3. Watch pi (official TS + RPC; community zenagent-py) and dsh
    (developer preview, TS plugins). Neither gets an example now.
 
