@@ -57,6 +57,55 @@ The LLM receives the state objective, output, and KR descriptions. It returns JS
 
 Use when: some key results need subjective evaluation (quality, completeness, accuracy).
 
+### DecisionModelValidator (Jev-compatible decision models)
+
+Runs programmatic checks first, then scores remaining KRs with a Jev-API
+compatible decision model — Cloudflare Clef / Clef-flash (Workers AI or
+self-hosted weights) or Typesafe Jev. Each KR becomes one boolean question;
+it passes when P(pass) >= threshold. No text generation, no output parsing,
+single forward pass (clef-flash median latency ~39ms).
+
+```python
+from fsm_agent_flow import DecisionModelConfig, DecisionModelValidator
+
+wf = Workflow(
+    ...,
+    validator=DecisionModelValidator(
+        DecisionModelConfig(
+            account_id="your-cf-account",
+            api_token="...",
+            model="@cf/cloudflare/clef-flash",  # default
+            threshold=0.7,
+        )
+    ),
+)
+# Or any Jev-compatible endpoint:
+#   DecisionModelConfig(transport="jev", endpoint="https://your-endpoint", api_token="...")
+```
+
+Failed KRs report their probability in the retry feedback
+(`"quality: ... (P(pass)=0.42)"`). Tests can inject a fake transport:
+`DecisionModelValidator(config, transport=fake)` where fake is
+`(url, payload, timeout) -> result`.
+
+Use when: KR acceptance is a bounded classification (pass/fail, score) and
+you want fast, calibrated, cheap verdicts instead of a generative judge.
+
+### BamlValidator (BAML judge prompt)
+
+Same two-phase flow as LLMValidator, but the judge prompt lives in
+`baml_src/judge.baml` and parsing/retrying is handled by the generated BAML
+client (see @docs/claude/rules/baml.md).
+
+```python
+from fsm_agent_flow import BamlValidator
+
+wf = Workflow(..., validator=BamlValidator())
+```
+
+Use when: you want the judge prompt versioned and testable in BAML, with
+typed, repair-tolerant parsing.
+
 ### Custom Validator
 
 Implement the `Validator` protocol:
