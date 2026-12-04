@@ -10,7 +10,8 @@ Most LLM workflow frameworks either give you too little structure (raw prompt ch
 
 - **States have acceptance criteria** — key results are checked before moving on
 - **Failed states retry with feedback** — the validator tells the LLM what went wrong
-- **The framework doesn't care what happens inside a state** — call an LLM, run a script, bridge to CrewAI, or nest another workflow
+- **The framework doesn't care what happens inside a state** — call an LLM, run a script, or nest another workflow
+- **PydanticAI is the default recommended agent harness** — Pythonic, in-process, and its typed `output_type=` pairs directly with programmatic key results; see `examples/example.py`
 - **No global singletons** — tools are scoped per state, contexts are explicit
 - **No heavy dependencies** — zero required runtime deps, bring your own LLM client
 
@@ -26,6 +27,9 @@ pip install fsm-agent-flow
 pip install fsm-agent-flow[openai]
 pip install fsm-agent-flow[litellm]
 pip install fsm-agent-flow[all]
+
+# BAML bridge (typed node execution + judge prompt)
+pip install fsm-agent-flow[baml]
 ```
 
 ## Quick Start
@@ -250,7 +254,7 @@ The OODA agent is itself a nested `Workflow` with 4 states (Observe, Orient, Dec
 
 ### Validators
 
-Three options for validation:
+Several options for validation:
 
 ```python
 # 1. RuleValidator (default) — only runs programmatic checks
@@ -264,7 +268,19 @@ wf = Workflow(..., validator=LLMValidator(llm))
 # 3. Shorthand — pass validator_llm to auto-create LLMValidator
 wf = Workflow(..., validator_llm=cheap_llm)
 
-# 4. Custom — implement the Validator protocol
+# 4. DecisionModelValidator — Jev-compatible decision models
+#    (Cloudflare Clef / Clef-flash, Typesafe Jev): bounded pass/fail with
+#    calibrated probabilities, single forward pass, no output parsing
+from fsm_agent_flow import DecisionModelConfig, DecisionModelValidator
+wf = Workflow(..., validator=DecisionModelValidator(
+    DecisionModelConfig(account_id="...", api_token="...")
+))
+
+# 5. BamlValidator — judge prompt in BAML (optional extra; needs `baml generate`)
+from fsm_agent_flow import BamlValidator
+wf = Workflow(..., validator=BamlValidator())
+
+# 6. Custom — implement the Validator protocol
 class MyValidator:
     def validate(self, state, output, context) -> ValidationResult:
         ...
@@ -308,6 +324,9 @@ See `examples/` for complete working examples:
 
 - **`research_workflow.py`** — Research + writing with tool calling and TDD validation
 - **`ooda_example.py`** — Using the built-in OODA agent inside workflow states
+- **`example.py`** — Running a PydanticAI agent (default recommended harness) inside a workflow state, with typed structured output
+- **`openhands_state.py`** — Delegating a coding task to the OpenHands SDK
+  inside a workflow state (Python >= 3.12)
 
 ## Claude Code Integration
 

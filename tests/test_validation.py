@@ -1,8 +1,15 @@
 """Tests for the validation system."""
 
+import pytest
+
 from fsm_agent_flow.context import ExecutionContext, SharedContext
 from fsm_agent_flow.state import KeyResult, StateSpec
-from fsm_agent_flow.validation import RuleValidator, ValidationResult
+from fsm_agent_flow.validation import (
+    DecisionModelConfig,
+    DecisionModelValidator,
+    RuleValidator,
+    ValidationResult,
+)
 
 
 def make_ctx(input_val=None):
@@ -69,3 +76,170 @@ class TestRuleValidator:
         v = RuleValidator()
         result = v.validate(state, "anything", make_ctx())
         assert result.passed  # RuleValidator skips KRs without checks
+
+
+class TestDecisionModelValidator:
+    """DecisionModelValidator with an injected fake transport (no network)."""
+
+    @staticmethod
+    def make_validator(result, *, threshold=0.7):
+        config = DecisionModelConfig(account_id="test-account", threshold=threshold)
+        calls = []
+
+        def transport(url, payload, timeout):
+            calls.append((url, payload))
+            return result
+
+        return DecisionModelValidator(config, transport=transport), calls
+
+    def test_passes_above_threshold(self):
+        state = StateSpec(
+            name="s",
+            objective="produce content",
+            key_results=[KeyResult("quality", "Output is high quality")],
+        )
+        v, calls = self.make_validator({"quality": {"yes": 0.93, "no": 0.07}})
+        result = v.validate(state, "good output", make_ctx())
+        assert result.passed
+        assert result.key_results["quality"] is True
+        assert result.feedback is None
+        # Question schema: one bool question per unchecked KR
+        url, payload = calls[0]
+        assert "test-account" in url and "clef-flash" in url
+        assert payload["questions"]["quality"]["type"] == "bool"
+        assert "produce content" in payload["state"]
+
+    def test_fails_below_threshold_with_probability_feedback(self):
+        state = StateSpec(
+            name="s",
+            objective="x",
+            key_results=[KeyResult("quality", "Output is high quality")],
+        )
+        v, _ = self.make_validator({"quality": {"yes": 0.4, "no": 0.6}})
+        result = v.validate(state, "meh", make_ctx())
+        assert not result.passed
+        assert result.key_results["quality"] is False
+        assert "P(pass)=0.40" in result.feedback
+        assert "Output is high quality" in result.feedback
+
+    def test_options_list_shape(self):
+        state = StateSpec(
+            name="s",
+            objective="x",
+            key_results=[KeyResult("met", "Goal met")],
+        )
+        v, _ = self.make_validator(
+            {"met": {"options": [{"label": "yes", "probability": 0.85}, {"label": "no", "probability": 0.15}]}}
+        )
+        result = v.validate(state, "ok", make_ctx())
+        assert result.passed
+
+    def test_bare_number_and_negative_only_shapes(self):
+        state = StateSpec(
+            name="s",
+            objective="x",
+            key_results=[
+                KeyResult("scored", "Bare probability"),
+                KeyResult("negated", "Negative-only map"),
+            ],
+        )
+        v, _ = self.make_validator({"scored": 0.9, "negated": {"no": 0.1}})
+        result = v.validate(state, "ok", make_ctx())
+        assert result.passed
+        assert result.key_results["scored"] is True
+        assert result.key_results["negated"] is True
+
+    def test_workers_ai_envelope_unwrapped(self):
+        state = StateSpec(
+            name="s",
+            objective="x",
+            key_results=[KeyResult("kr", "Kr")],
+        )
+        v, _ = self.make_validator(
+            {"result": {"kr": {"yes": 0.8, "no": 0.2}}, "success": True, "errors": []}
+        )
+        result = v.validate(state, "ok", make_ctx())
+        assert result.passed
+
+    def test_api_error_envelope_fails_with_feedback(self):
+        state = StateSpec(
+            name="s",
+            objective="x",
+            key_results=[KeyResult("kr", "Kr")],
+        )
+        v, _ = self.make_validator(
+            {"result": [], "success": False, "errors": [{"code": 7000, "message": "bad schema"}]}
+        )
+        result = v.validate(state, "ok", make_ctx())
+        assert not result.passed
+        assert "decision model evaluation failed" in result.feedback
+
+    def test_missing_question_fails(self):
+        state = StateSpec(
+            name="s",
+            objective="x",
+            key_results=[KeyResult("kr", "Kr")],
+        )
+        v, _ = self.make_validator({"other": {"yes": 1.0}})
+        result = v.validate(state, "ok", make_ctx())
+        assert not result.passed
+        assert result.key_results["kr"] is False
+
+    def test_programmatic_checks_take_precedence(self):
+        state = StateSpec(
+            name="s",
+            objective="x",
+            key_results=[
+                KeyResult("checked", "Programmatic", check=lambda o: len(str(o)) >= 5),
+                KeyResult("judged", "Model-judged"),
+            ],
+        )
+        v, calls = self.make_validator({"judged": {"yes": 0.9}})
+        result = v.validate(state, "long enough", make_ctx())
+        assert result.passed
+        # Only the unchecked KR is sent to the decision model
+        assert list(calls[0][1]["questions"].keys()) == ["judged"]
+
+    def test_transport_error_fails_all(self):
+        state = StateSpec(
+            name="s",
+            objective="x",
+            key_results=[KeyResult("kr", "Kr")],
+        )
+        config = DecisionModelConfig(account_id="acct")
+
+        def transport(url, payload, timeout):
+            raise ConnectionError("network down")
+
+        v = DecisionModelValidator(config, transport=transport)
+        result = v.validate(state, "ok", make_ctx())
+        assert not result.passed
+        assert "network down" in result.feedback
+
+    def test_no_key_results_passes(self):
+        state = StateSpec(name="s", objective="x")
+        v, calls = self.make_validator({})
+        result = v.validate(state, "anything", make_ctx())
+        assert result.passed
+        assert calls == []
+
+    def test_jev_transport_requires_endpoint(self):
+        config = DecisionModelConfig(transport="jev")
+        with pytest.raises(ValueError):
+            config.build_url()
+
+    def test_unknown_transport_rejected(self):
+        config = DecisionModelConfig(transport="carrier_pigeon", endpoint="http://x")
+        with pytest.raises(ValueError):
+            config.build_url()
+
+
+    def test_threshold_configurable(self):
+        state = StateSpec(
+            name="s",
+            objective="x",
+            key_results=[KeyResult("kr", "Kr")],
+        )
+        v, _ = self.make_validator({"kr": {"yes": 0.55}}, threshold=0.5)
+        result = v.validate(state, "ok", make_ctx())
+        assert result.passed

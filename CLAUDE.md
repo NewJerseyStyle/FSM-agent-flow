@@ -12,9 +12,12 @@ fsm_agent_flow/
                       # KeyResult (name, description, check)
     context.py        # SharedContext, ExecutionContext, StateOutput, WorkflowContext
     tools.py          # ToolSpec (JSON Schema from callables), ToolRegistry (instance-scoped)
-    validation.py     # Validator protocol, RuleValidator, LLMValidator
+    validation.py     # Validator protocol, RuleValidator, LLMValidator,
+                      #   DecisionModelValidator (Jev/Clef decision models)
+    baml_bridge.py    # Optional BAML bridge: make_baml_execute, BamlValidator
     workflow.py       # BoundLLM (LLM + tools), Workflow (FSM engine + TDD loop)
     schema.py         # JSON ↔ Workflow converters, Python code generation
+baml_src/             # BAML sources (judge prompt, example node-output fns)
     ooda.py           # Built-in OODA-loop agent as nested Workflow
     llm/
         adapter.py    # LLMAdapter protocol, Message, ToolCall, LLMResponse
@@ -102,6 +105,8 @@ uv run python -m pytest tests/ -v
 - `run_ooda(ctx, task, tools, max_cycles)` — nested OODA agent in a state
 - `wf.context.to_dict()` / `WorkflowContext.from_dict(d)` — persistence
 - `return {"_transition": "branch_name"}` — conditional routing in execute functions
+- `DecisionModelValidator(DecisionModelConfig(...))` — Jev-compatible decision model as validator (Clef, Clef-flash)
+- `make_baml_execute("FnName")` / `BamlValidator()` — optional BAML integration (requires `baml generate`)
 - `workflow_to_json(wf)` / `workflow_from_json(data, llm=...)` — JSON interchange
 - `workflow_to_python(data)` — generate executable .py from JSON
 - `python -m fsm_agent_flow.editor` — launch visual graph editor

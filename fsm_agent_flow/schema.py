@@ -7,6 +7,7 @@ import re
 import textwrap
 from typing import Any, Callable
 
+from .baml_bridge import make_baml_execute
 from .context import ExecutionContext
 from .errors import WorkflowError
 from .state import KeyResult, StateSpec
@@ -103,11 +104,14 @@ def workflow_to_json(workflow: Workflow) -> dict:
                 tool_names.append(t.__name__)
 
         execute_module = None
+        baml_fn = None
         if state.execute is not None:
-            mod = getattr(state.execute, "__module__", None)
-            qual = getattr(state.execute, "__qualname__", None)
-            if mod and qual and not mod.startswith("fsm_agent_flow") and "<" not in qual:
-                execute_module = f"{mod}.{qual}"
+            baml_fn = getattr(state.execute, "_baml_fn", None)
+            if not baml_fn:
+                mod = getattr(state.execute, "__module__", None)
+                qual = getattr(state.execute, "__qualname__", None)
+                if mod and qual and not mod.startswith("fsm_agent_flow") and "<" not in qual:
+                    execute_module = f"{mod}.{qual}"
 
         states_dict[name] = {
             "objective": state.objective,
@@ -117,6 +121,7 @@ def workflow_to_json(workflow: Workflow) -> dict:
             "is_initial": state.is_initial,
             "is_final": state.is_final,
             "execute_module": execute_module,
+            "baml_fn": baml_fn,
         }
 
     return {
@@ -173,6 +178,8 @@ def workflow_from_json(
         execute_fn = None
         if state_name in execute_fns:
             execute_fn = execute_fns[state_name]
+        elif state_data.get("baml_fn"):
+            execute_fn = make_baml_execute(state_data["baml_fn"])
         elif state_data.get("execute_module"):
             # Try to import the dotted path
             module_path = state_data["execute_module"]
@@ -232,6 +239,8 @@ def workflow_to_python(data: dict) -> str:
     lines.append(f'"""Auto-generated workflow: {objective}"""')
     lines.append("")
     lines.append("from fsm_agent_flow import Workflow, StateSpec, KeyResult, ExecutionContext")
+    if any(s.get("baml_fn") for s in states_data.values()):
+        lines.append("from fsm_agent_flow.baml_bridge import make_baml_execute")
     lines.append("")
 
     # Collect all tool names
@@ -254,6 +263,13 @@ def workflow_to_python(data: dict) -> str:
     lines.append("# State execute functions")
     for state_name, state_data in states_data.items():
         fn_name = f"execute_{_safe_identifier(state_name)}"
+        baml_fn = state_data.get("baml_fn")
+        if baml_fn:
+            lines.append(
+                f'{fn_name} = make_baml_execute("{_escape_string(baml_fn)}")'
+            )
+            lines.append("")
+            continue
         obj = state_data.get("objective", state_name)
         lines.append(f"def {fn_name}(ctx: ExecutionContext):")
         lines.append(f"    prompt = str(ctx.input) if ctx.input else \"{_escape_string(obj)}\"")
