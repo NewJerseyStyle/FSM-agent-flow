@@ -15,22 +15,26 @@ Verdict summary (ranked):
 
 | Rank | Harness | Language | In-process Python | Verdict |
 |---|---|---|---|---|
-| 1 | smolagents (HF) | Python | Yes — first-class | **Baseline, already supported** (examples/example.py) |
-| 2 | OpenHands SDK | Python | Yes — standalone SDK | **Lightweight-integrable** (heavy deps, py>=3.12) |
-| 3 | pi (earendil-works/pi) | TypeScript | No official Python; RPC subprocess possible | **Watch** — via archived pi-py or community zenagent-py |
-| 4 | DeepSeek Harness (dsh) | TypeScript (npm) | No Python SDK | **Not integrable now** |
+| 1 | PydanticAI | Python | Yes — first-class | **Default recommended harness** (examples/example.py) |
+| 2 | smolagents (HF) | Python | Yes — first-class | Supported alternative |
+| 3 | OpenHands SDK | Python | Yes — standalone SDK | **Lightweight-integrable** (heavy deps, py>=3.12) |
+| 4 | pi (earendil-works/pi) | TypeScript | No official Python; RPC subprocess possible | **Watch** — via archived pi-py or community zenagent-py |
+| 5 | DeepSeek Harness (dsh) | TypeScript (npm) | No Python SDK | **Not integrable now** |
 
-## 1. smolagents (baseline)
+## 0. PydanticAI — default recommended harness
+
+PyPI `pydantic-ai`, by the Pydantic team. In-process: `agent = Agent('openai:gpt-4o-mini', output_type=ResearchFindings, instructions=...)`, tools via `@agent.tool_plain` / `@agent.tool` (with `RunContext` DI), then `result = agent.run_sync(task)` and `result.output` is a **schema-validated pydantic object**. That typed output is the decisive fit for this framework: state key results can be plain programmatic checks over validated fields (`len(findings.key_points) >= 3`) instead of heuristics over free text, and the structured object flows through `SharedContext` without re-parsing — shrinking the outer TDD retry loop. Dependency weight is modest (pydantic core ecosystem; model access via native SDKs or LiteLLM). It has replaced smolagents as the shipped example and default recommendation; smolagents remains a supported alternative. Sources: https://pydantic.dev/docs/ai/tools/ , https://pydantic.dev/docs/ai/output/
+
+## 2. smolagents — supported alternative
 
 HuggingFace's agent framework. `CodeAgent` / `ToolCallingAgent` run fully
 in-process: `agent = CodeAgent(tools=[...], model=LiteLLMModel(...))`,
 `result = agent.run(task)`. Tools are Python callables, matching our
 per-state tool declaration style. Dependency weight is modest
-(transformers-ecosystem optional; LiteLLM for models). This is the
-reference example shipped in `examples/example.py` — the FSM only sees the
-final result and validates key results, so the agent engine is swappable.
+(transformers-ecosystem optional; LiteLLM for models). No longer the
+shipped example; kept here as the comparison baseline.
 
-## 2. OpenHands Software Agent SDK — lightweight-integrable
+## 3. OpenHands Software Agent SDK — lightweight-integrable
 
 - **What it is**: the standalone SDK extracted from OpenHands
   (OpenHands/software-agent-sdk), pip `openhands-sdk` + `openhands-tools`
@@ -59,7 +63,7 @@ final result and validates key results, so the agent engine is swappable.
   editing, terminal work, multi-file refactors. Worth a second example
   (`examples/openhands_state.py`) behind an optional extra.
 
-## 3. pi — watch, not integrate yet
+## 4. pi — watch, not integrate yet
 
 - **What it is**: minimal terminal coding harness by Mario Zechner, now at
   earendil-works/pi (formerly badlogic/pi-mono), npm
@@ -79,7 +83,7 @@ final result and validates key results, so the agent engine is swappable.
   today. Re-evaluate when zenagent-py stabilizes or pi ships an official
   Python SDK. If a subprocess is acceptable, RPC mode is the escape hatch.
 
-## 4. DeepSeek Harness (dsh) — not integrable now
+## 5. DeepSeek Harness (dsh) — not integrable now
 
 - **What it is**: open-source agent harness by DeepSeek AI
   (deepseek-ai/deepseek-harness), "everything is a plugin" architecture
@@ -96,8 +100,8 @@ final result and validates key results, so the agent engine is swappable.
 
 ## Recommendation
 
-1. Keep smolagents as the supported baseline example (done,
-   `examples/example.py`).
+1. Ship PydanticAI as the default recommended harness example (done,
+   `examples/example.py`); smolagents stays a supported alternative.
 2. Add OpenHands SDK as the second, "complex business development"
    example — official in-process Python API, optional extra, py>=3.12
    documented in the example's header. (Done: `examples/openhands_state.py`.)

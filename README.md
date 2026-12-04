@@ -10,7 +10,8 @@ Most LLM workflow frameworks either give you too little structure (raw prompt ch
 
 - **States have acceptance criteria** — key results are checked before moving on
 - **Failed states retry with feedback** — the validator tells the LLM what went wrong
-- **The framework doesn't care what happens inside a state** — call an LLM, run a script, bridge to CrewAI, or nest another workflow
+- **The framework doesn't care what happens inside a state** — call an LLM, run a script, or nest another workflow
+- **PydanticAI is the default recommended agent harness** — Pythonic, in-process, and its typed `output_type=` pairs directly with programmatic key results; see `examples/example.py`
 - **No global singletons** — tools are scoped per state, contexts are explicit
 - **No heavy dependencies** — zero required runtime deps, bring your own LLM client
 
@@ -323,7 +324,7 @@ See `examples/` for complete working examples:
 
 - **`research_workflow.py`** — Research + writing with tool calling and TDD validation
 - **`ooda_example.py`** — Using the built-in OODA agent inside workflow states
-- **`example.py`** — Running a smolagents CodeAgent inside a workflow state
+- **`example.py`** — Running a PydanticAI agent (default recommended harness) inside a workflow state, with typed structured output
 - **`openhands_state.py`** — Delegating a coding task to the OpenHands SDK
   inside a workflow state (Python >= 3.12)
 

@@ -1,14 +1,21 @@
-"""Example: a smolagents agent running inside a workflow state.
+"""Example: a PydanticAI agent running inside a workflow state.
+
+PydanticAI is the framework's **default recommended agent harness** for
+delegating a state's execution to a full agent loop: it is Pythonic and
+in-process, maintained by the Pydantic team, lightweight, and — most
+importantly for this framework — returns **typed, schema-validated output**
+(`output_type=`), which pairs directly with programmatic key results and
+shrinks the outer TDD retry loop.
 
 Demonstrates:
-- Delegating a state's execution to a full agent SDK (HuggingFace smolagents)
-  instead of the framework's built-in naive ReAct loop
-- The FSM key-result validation stays in charge of acceptance criteria no
-  matter which agent engine executed the state
+- Delegating a state's execution to PydanticAI instead of the framework's
+  built-in naive ReAct loop
+- Structured output (`output_type=`) feeding `SharedContext` between states
+- Key results validating the structured fields, not free-form text
 - Feeding validator feedback back into the external agent
 
 Requires:
-    pip install "fsm-agent-flow[openai]" smolagents openai
+    pip install "fsm-agent-flow[openai]" pydantic-ai
     export OPENAI_API_KEY=sk-...
     python examples/example.py
 """
@@ -21,65 +28,83 @@ from fsm_agent_flow import (
 )
 from fsm_agent_flow.llm.openai import OpenAIAdapter
 
+MODEL_NAME = "openai:gpt-4o-mini"  # PydanticAI model shorthand
 
-# -- State executed by a smolagents CodeAgent --
 
-def research_with_smolagents(ctx: ExecutionContext) -> str:
-    """Run a smolagents CodeAgent as this state's executor.
+# -- State executed by a PydanticAI agent --
 
-    The agent manages its own think->act->observe loop internally; the FSM
-    only sees the final result and validates it against key results.
+def research_with_pydantic_ai(ctx: ExecutionContext) -> dict:
+    """Run a PydanticAI agent as this state's executor.
+
+    The agent manages its own think->act->observe loop internally and returns
+    a schema-validated ResearchFindings object; the FSM validates its fields
+    against key results before advancing.
     """
-    from smolagents import CodeAgent, DuckDuckGoSearchTool, LiteLLMModel
+    from pydantic import BaseModel
+    from pydantic_ai import Agent
 
-    agent = CodeAgent(
-        tools=[DuckDuckGoSearchTool()],
-        model=LiteLLMModel(model_id="openai/gpt-4o-mini"),
-        add_base_tools=False,
-        max_steps=8,
-        verbosity_level=-1,
+    class ResearchFindings(BaseModel):
+        """Structured output contract for this node."""
+
+        summary: str
+        key_points: list[str]
+        sources: list[str]
+
+    agent = Agent(
+        MODEL_NAME,
+        output_type=ResearchFindings,
+        instructions=(
+            "You are a research assistant. Use the search tool to gather "
+            "information, then return at least 3 key points, each backed by "
+            "a source."
+        ),
     )
 
-    prompt = (
-        f"Research the topic: {ctx.input}\n"
-        "Search the web, then return a factual summary of under 200 words "
-        "listing at least two concrete findings."
-    )
+    @agent.tool_plain
+    def search_web(query: str) -> str:
+        """Search the web for information (stub — replace with a real search API)."""
+        return (
+            f"Results for '{query}':\n"
+            f"- Key finding about {query}\n"
+            f"- Supporting data point on {query}\n"
+            f"- source: https://example.com/{query.replace(' ', '-')}"
+        )
+
+    prompt = f"Research the topic: {ctx.input}"
     if ctx.feedback:
         prompt += f"\n\nA previous attempt failed validation: {ctx.feedback}\nAddress those issues."
 
-    result = agent.run(prompt)
-    ctx.shared.set("research_summary", str(result))
-    return str(result)
+    result = agent.run_sync(prompt)
+    findings = result.output
+    ctx.shared.set("research_findings", findings.model_dump())
+    return findings.model_dump()
 
 
 # -- State executed by the framework's own BoundLLM --
 
 def write_blurb(ctx: ExecutionContext) -> str:
-    summary = ctx.shared.get("research_summary", str(ctx.input))
+    findings = ctx.shared.get("research_findings", {})
+    summary = findings.get("summary", str(ctx.input))
     return ctx.llm.run_with_tools(
         system_prompt="You are a concise technical writer.",
         user_message=f"Write a 3-sentence public blurb based on:\n{summary}",
     )
 
 
-# -- Key results --
-
-def has_findings(output) -> bool:
-    text = str(output).lower()
-    return "finding" in text or "according" in text or len(str(output)) > 300
-
+# -- Key results: validate the structured fields, not free-form text --
 
 research_state = StateSpec(
     name="research",
     objective="Gather findings on the topic",
     key_results=[
-        KeyResult("has_content", "Produced non-empty findings",
-                  check=lambda o: bool(str(o).strip())),
-        KeyResult("substantive", "Findings are substantive",
-                  check=has_findings),
+        KeyResult("enough_points", "At least 3 key points",
+                  check=lambda o: len(o.get("key_points", [])) >= 3),
+        KeyResult("has_sources", "At least one cited source",
+                  check=lambda o: len(o.get("sources", [])) >= 1),
+        KeyResult("has_summary", "Summary is non-empty",
+                  check=lambda o: bool(o.get("summary", "").strip())),
     ],
-    execute=research_with_smolagents,
+    execute=research_with_pydantic_ai,
     is_initial=True,
 )
 
@@ -103,7 +128,7 @@ def main() -> None:
         llm=OpenAIAdapter(model="gpt-4o-mini"),
     )
     result = wf.run("solid-state batteries")
-    print("Research (smolagents):", result.history[0].output[:200], "...")
+    print("Research (PydanticAI):", result.history[0].output["summary"][:200], "...")
     print("Blurb:", result.history[1].output)
 
 
