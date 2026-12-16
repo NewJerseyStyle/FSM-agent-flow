@@ -43,6 +43,7 @@ class LiteLLMAdapter:
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.7,
         max_tokens: int | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResponse:
         import litellm
 
@@ -61,6 +62,8 @@ class LiteLLMAdapter:
             kwargs["max_tokens"] = max_tokens
         if tools:
             kwargs["tools"] = tools
+        if response_format is not None:
+            kwargs["response_format"] = response_format
 
         response = litellm.completion(**kwargs)
         choice = response.choices[0]

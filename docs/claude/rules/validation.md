@@ -45,6 +45,8 @@ Use when: all key results have programmatic checks, or you don't want LLM valida
 ### LLMValidator
 
 Runs programmatic checks first, then asks an LLM to evaluate remaining KRs.
+If a programmatic check already failed, the judge LLM is skipped — the call
+cannot change the outcome.
 
 ```python
 from fsm_agent_flow import LLMValidator
@@ -53,7 +55,22 @@ wf = Workflow(..., validator=LLMValidator(llm))
 wf = Workflow(..., validator_llm=llm)
 ```
 
-The LLM receives the state objective, output, and KR descriptions. It returns JSON with per-KR pass/fail.
+The LLM receives the state objective, output, and KR descriptions. It returns
+JSON with per-KR pass/fail. Verdict parsing tolerates markdown fences and JSON
+embedded in prose; an unparseable reply triggers one validator-side retry, and
+if it is still unparseable the unchecked key results are treated as unmet with
+a distinct `validator error: ...` feedback line (so retries don't mistake a
+broken judge for a bad output). Adapters that accept `response_format` (both
+built-ins do) get JSON mode on the judge call, which constrains small models
+to valid JSON.
+
+By default the judge cannot see the state's input. To let it check criteria
+like "reflects what the user said", opt in:
+
+```python
+wf = Workflow(..., validator=LLMValidator(llm, include_input=True))
+# DecisionModelValidator and BamlValidator accept the same flag.
+```
 
 Use when: some key results need subjective evaluation (quality, completeness, accuracy).
 

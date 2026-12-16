@@ -3,10 +3,12 @@
 import pytest
 
 from fsm_agent_flow.context import ExecutionContext, SharedContext
+from fsm_agent_flow.llm.adapter import LLMResponse
 from fsm_agent_flow.state import KeyResult, StateSpec
 from fsm_agent_flow.validation import (
     DecisionModelConfig,
     DecisionModelValidator,
+    LLMValidator,
     RuleValidator,
     ValidationResult,
 )
@@ -14,6 +16,45 @@ from fsm_agent_flow.validation import (
 
 def make_ctx(input_val=None):
     return ExecutionContext(input=input_val, shared=SharedContext(), history=[])
+
+
+class FakeJudgeLLM:
+    """Records chat() calls and replays canned judge replies (no network)."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.calls = []
+
+    def chat(
+        self,
+        messages,
+        *,
+        tools=None,
+        temperature=0.7,
+        max_tokens=None,
+        response_format=None,
+    ):
+        self.calls.append(
+            {
+                "messages": list(messages),
+                "response_format": response_format,
+                "temperature": temperature,
+            }
+        )
+        reply = self.replies.pop(0) if self.replies else "{}"
+        return LLMResponse(content=reply)
+
+    def format_tools(self, tools):
+        return []
+
+
+class LegacyJudgeLLM(FakeJudgeLLM):
+    """Judge adapter with an older chat() signature — no response_format."""
+
+    def chat(self, messages, *, tools=None, temperature=0.7, max_tokens=None):
+        self.calls.append({"messages": list(messages), "response_format": "absent"})
+        reply = self.replies.pop(0) if self.replies else "{}"
+        return LLMResponse(content=reply)
 
 
 class TestRuleValidator:
@@ -244,43 +285,30 @@ class TestDecisionModelValidator:
         result = v.validate(state, "ok", make_ctx())
         assert result.passed
 
-
-from fsm_agent_flow.llm.adapter import LLMResponse
-from fsm_agent_flow.validation import LLMValidator
-
-
-class FakeJudgeLLM:
-    """Records chat() calls and replays canned judge replies (no network)."""
-
-    def __init__(self, replies):
-        self.replies = list(replies)
-        self.calls = []
-
-    def chat(
-        self,
-        messages,
-        *,
-        tools=None,
-        temperature=0.7,
-        max_tokens=None,
-        response_format=None,
-    ):
-        self.calls.append(
-            {
-                "messages": list(messages),
-                "response_format": response_format,
-                "temperature": temperature,
-            }
+    def test_include_input_opt_in(self):
+        state = StateSpec(
+            name="s",
+            objective="x",
+            key_results=[KeyResult("kr", "Kr")],
         )
-        reply = self.replies.pop(0) if self.replies else "{}"
-        return LLMResponse(content=reply)
+        config = DecisionModelConfig(account_id="test-account")
+        calls = []
 
-    def format_tools(self, tools):
-        return []
+        def transport(url, payload, timeout):
+            calls.append(payload)
+            return {"kr": {"yes": 0.9}}
+
+        default_v = DecisionModelValidator(config, transport=transport)
+        default_v.validate(state, "the output", make_ctx("user input here"))
+        assert "user input here" not in calls[0]["state"]
+
+        optin_v = DecisionModelValidator(config, transport=transport, include_input=True)
+        optin_v.validate(state, "the output", make_ctx("user input here"))
+        assert "user input here" in calls[1]["state"]
 
 
 class TestLLMValidator:
-    """Validator can judge against the state's input (opt-in)."""
+    """LLMValidator judge flow: parsing, retry, short-circuit, input opt-in."""
 
     STATE = StateSpec(
         name="draft",
@@ -290,6 +318,67 @@ class TestLLMValidator:
             KeyResult("on_topic", "reflects what the user said"),
         ],
     )
+
+    def test_json_verdict_passes(self):
+        llm = FakeJudgeLLM(['{"length": true, "on_topic": true}'])
+        result = LLMValidator(llm).validate(self.STATE, "A haiku text here", make_ctx("x"))
+        assert result.passed
+        assert result.key_results == {"length": True, "on_topic": True}
+        assert llm.calls[0]["response_format"] == {"type": "json_object"}
+
+    def test_failing_verdict_feedback(self):
+        llm = FakeJudgeLLM(['{"length": true, "on_topic": false}'])
+        result = LLMValidator(llm).validate(self.STATE, "A haiku text here", make_ctx("x"))
+        assert not result.passed
+        assert result.key_results["on_topic"] is False
+        assert "on_topic" in (result.feedback or "")
+
+    def test_missing_kr_counts_as_false(self):
+        llm = FakeJudgeLLM(['{"length": true}'])
+        result = LLMValidator(llm).validate(self.STATE, "A haiku text here", make_ctx("x"))
+        assert not result.passed
+        assert result.key_results["on_topic"] is False
+
+    def test_fenced_json_parsed(self):
+        llm = FakeJudgeLLM(["```json\n{\"length\": true, \"on_topic\": true}\n```"])
+        assert LLMValidator(llm).validate(self.STATE, "a haiku text", make_ctx("x")).passed
+
+    def test_json_embedded_in_prose_parsed(self):
+        llm = FakeJudgeLLM(['Verdict: {"length": true, "on_topic": true} hope this helps!'])
+        assert LLMValidator(llm).validate(self.STATE, "a haiku text", make_ctx("x")).passed
+
+    def test_unparseable_verdict_retries_then_reports_validator_error(self):
+        llm = FakeJudgeLLM(["not json at all", "still not json"])
+        result = LLMValidator(llm).validate(self.STATE, "a haiku text", make_ctx("x"))
+        assert len(llm.calls) == 2  # judge call + one validator-side retry
+        assert not result.passed
+        assert result.key_results["on_topic"] is False
+        assert "validator error" in (result.feedback or "")
+        assert "not valid JSON" in (result.feedback or "")
+        # The retry replays the bad reply and asks the judge to fix it.
+        assert llm.calls[1]["messages"][1].role == "assistant"
+        assert "not valid JSON" in llm.calls[1]["messages"][2].content
+
+    def test_unparseable_then_retry_succeeds(self):
+        llm = FakeJudgeLLM(["garbage", '{"length": true, "on_topic": true}'])
+        result = LLMValidator(llm).validate(self.STATE, "a haiku text", make_ctx("x"))
+        assert result.passed
+        assert len(llm.calls) == 2
+
+    def test_short_circuit_skips_judge_when_programmatic_check_fails(self):
+        llm = FakeJudgeLLM(['{"length": true, "on_topic": true}'])
+        result = LLMValidator(llm).validate(self.STATE, "short", make_ctx("x"))
+        assert llm.calls == []  # length check failed → judge never called
+        assert not result.passed
+        assert result.key_results["length"] is False
+        assert "on_topic" not in (result.feedback or "")
+
+    def test_judge_runs_when_programmatic_checks_pass(self):
+        llm = FakeJudgeLLM(['{"length": true, "on_topic": false}'])
+        result = LLMValidator(llm).validate(self.STATE, "long enough output", make_ctx("x"))
+        assert len(llm.calls) == 1
+        assert result.key_results["length"] is True
+        assert result.key_results["on_topic"] is False
 
     def test_input_excluded_by_default(self):
         llm = FakeJudgeLLM(['{"length": true, "on_topic": true}'])
@@ -303,16 +392,8 @@ class TestLLMValidator:
         )
         assert "Mocha" in llm.calls[0]["messages"][0].content
 
-
-class TestLLMValidatorShortCircuit:
-    """Judge LLM is skipped when a programmatic check already failed."""
-
-    STATE = TestLLMValidator.STATE
-
-    def test_judge_skipped_when_programmatic_check_fails(self):
-        llm = FakeJudgeLLM(['{"length": true, "on_topic": true}'])
-        result = LLMValidator(llm).validate(self.STATE, "short", make_ctx("x"))
-        assert llm.calls == []  # length check failed → judge never called
-        assert not result.passed
-        assert result.key_results["length"] is False
-        assert "on_topic" not in (result.feedback or "")
+    def test_response_format_omitted_for_legacy_adapters(self):
+        llm = LegacyJudgeLLM(['{"length": true, "on_topic": true}'])
+        result = LLMValidator(llm).validate(self.STATE, "a haiku text", make_ctx("x"))
+        assert result.passed
+        assert llm.calls[0]["response_format"] == "absent"

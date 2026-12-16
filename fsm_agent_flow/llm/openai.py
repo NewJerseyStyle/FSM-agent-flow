@@ -30,6 +30,7 @@ class OpenAIAdapter:
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.7,
         max_tokens: int | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResponse:
         msgs = [self._convert_message(m) for m in messages]
         kwargs: dict[str, Any] = {
@@ -41,6 +42,8 @@ class OpenAIAdapter:
             kwargs["max_tokens"] = max_tokens
         if tools:
             kwargs["tools"] = tools
+        if response_format is not None:
+            kwargs["response_format"] = response_format
 
         response = self._client.chat.completions.create(**kwargs)
         choice = response.choices[0]
