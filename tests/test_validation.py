@@ -302,3 +302,17 @@ class TestLLMValidator:
             self.STATE, "a haiku text", make_ctx("My cat Mocha loves tuna")
         )
         assert "Mocha" in llm.calls[0]["messages"][0].content
+
+
+class TestLLMValidatorShortCircuit:
+    """Judge LLM is skipped when a programmatic check already failed."""
+
+    STATE = TestLLMValidator.STATE
+
+    def test_judge_skipped_when_programmatic_check_fails(self):
+        llm = FakeJudgeLLM(['{"length": true, "on_topic": true}'])
+        result = LLMValidator(llm).validate(self.STATE, "short", make_ctx("x"))
+        assert llm.calls == []  # length check failed → judge never called
+        assert not result.passed
+        assert result.key_results["length"] is False
+        assert "on_topic" not in (result.feedback or "")

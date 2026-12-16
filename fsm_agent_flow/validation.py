@@ -82,8 +82,9 @@ class LLMValidator:
 
         kr_results, failures, needs_llm = _run_programmatic_checks(state, output)
 
-        # Phase 2: LLM evaluation for remaining KRs
-        if needs_llm:
+        # Phase 2: judge the remaining KRs — skipped when a programmatic
+        # check already failed (the outcome cannot change; don't burn tokens).
+        if needs_llm and not failures:
             llm_results = self._evaluate_with_llm(state, output, needs_llm, context)
             kr_results.update(llm_results)
             for kr in needs_llm:
