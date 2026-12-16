@@ -2,7 +2,7 @@
 
 import pytest
 
-from fsm_agent_flow.context import ExecutionContext, SharedContext
+from fsm_agent_flow.context import ExecutionContext, SharedContext, WorkflowContext
 from fsm_agent_flow.errors import MaxRetriesExceeded, WorkflowError
 from fsm_agent_flow.llm.adapter import LLMAdapter, LLMResponse, Message
 from fsm_agent_flow.state import KeyResult, StateSpec
@@ -20,7 +20,7 @@ class MockLLM:
         self._responses = list(responses or ["Mock response"])
         self._call_count = 0
 
-    def chat(self, messages, *, tools=None, temperature=0.7, max_tokens=None):
+    def chat(self, messages, *, tools=None, temperature=0.7, max_tokens=None, response_format=None):
         idx = min(self._call_count, len(self._responses) - 1)
         self._call_count += 1
         return LLMResponse(content=self._responses[idx], finish_reason="stop")
@@ -385,3 +385,91 @@ class TestWorkflowContext:
         assert ctx2.shared.get("key") == "value"
         assert ctx2.history[0].state_name == "s1"
         assert ctx2.history[0].key_results_met["kr"] is True
+
+
+class TestWorkflowResume:
+    """Save mid-flight and rebuild a runnable Workflow from the context."""
+
+    @staticmethod
+    def _make_workflow(calls):
+        def first(ctx: ExecutionContext):
+            calls.append("first")
+            return f"first:{ctx.input}"
+
+        def second(ctx: ExecutionContext):
+            calls.append("second")
+            return f"second:{ctx.input}"
+
+        return Workflow(
+            objective="test resume",
+            states=[
+                StateSpec(name="first", objective="first", execute=first, is_initial=True),
+                StateSpec(name="second", objective="second", execute=second, is_final=True),
+            ],
+            transitions={"first": "second", "second": None},
+            llm=MockLLM(),
+        )
+
+    @staticmethod
+    def _rebuild(saved, calls):
+        fresh = TestWorkflowResume._make_workflow(calls)
+        return Workflow(
+            objective=fresh._objective,
+            states=list(fresh._states.values()),
+            transitions=fresh._transitions,
+            llm=MockLLM(),
+            context=WorkflowContext.from_dict(saved),
+        )
+
+    def test_to_dict_records_position(self):
+        calls = []
+        wf = self._make_workflow(calls)
+        wf.step("go")
+        d = wf.context.to_dict()
+        assert d["current_state"] == "second"
+        assert d["finished"] is False
+
+    def test_resume_mid_workflow(self):
+        calls = []
+        wf = self._make_workflow(calls)
+        wf.step("go")
+        resumed = self._rebuild(wf.context.to_dict(), calls)
+        assert resumed.current_state == "second"
+        assert not resumed.is_finished
+        result = resumed.run()
+        assert calls == ["first", "second"]  # first not re-executed
+        assert result.history[-1].output == "second:first:go"
+
+    def test_resume_finished_workflow_is_noop(self):
+        calls = []
+        wf = self._make_workflow(calls)
+        wf.run("go")
+        saved = wf.context.to_dict()
+        assert saved["finished"] is True
+
+        resumed = self._rebuild(saved, calls)
+        assert resumed.is_finished
+        resumed.run()
+        assert calls == ["first", "second"]
+
+    def test_resume_from_legacy_dict_derives_state(self):
+        calls = []
+        wf = self._make_workflow(calls)
+        wf.step("go")
+        saved = wf.context.to_dict()
+        del saved["current_state"]  # old savefile format
+
+        resumed = self._rebuild(saved, calls)
+        assert resumed.current_state == "second"
+        resumed.run()
+        assert calls == ["first", "second"]
+
+    def test_resume_rejects_unknown_state(self):
+        calls = []
+        wf = self._make_workflow(calls)
+        wf.step("go")
+        saved = wf.context.to_dict()
+        saved["current_state"] = "ghost"
+
+        with pytest.raises(WorkflowError, match="ghost"):
+            self._rebuild(saved, calls)

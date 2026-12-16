@@ -95,14 +95,25 @@ class BamlValidator:
     ``(state, key_results)`` and return a ``JudgeResult`` with a
     ``results: map<string, bool>`` field (see ``baml_src/judge.baml``).
 
+    ``include_input=True`` passes ``ctx.input`` to the judge's optional
+    ``input`` parameter so criteria like "reflects what the user said" become
+    checkable (off by default).
+
     Usage::
 
         wf = Workflow(..., validator=BamlValidator())
     """
 
-    def __init__(self, fn_name: str = "ValidateKeyResults", *, client: Any = None):
+    def __init__(
+        self,
+        fn_name: str = "ValidateKeyResults",
+        *,
+        client: Any = None,
+        include_input: bool = False,
+    ):
         self._fn_name = fn_name
         self._client = client
+        self._include_input = include_input
 
     def _judge(
         self,
@@ -123,6 +134,8 @@ class BamlValidator:
                 {"name": kr.name, "description": kr.description} for kr in key_results
             ],
         }
+        if self._include_input and context.input is not None:
+            kwargs["input"] = str(context.input)
         if context.feedback is not None:
             kwargs["feedback"] = context.feedback
         return fn(**kwargs)

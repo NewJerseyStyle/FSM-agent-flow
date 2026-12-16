@@ -46,6 +46,10 @@ class LLMAdapter(Protocol):
     Implementations must provide:
       - chat(): send messages, get a response
       - format_tools(): convert ToolSpecs to provider-specific schema
+
+    ``chat()`` SHOULD also accept ``response_format`` (e.g.
+    ``{"type": "json_object"}``) for constrained JSON output; LLMValidator
+    probes support via signature inspection and omits it on older adapters.
     """
 
     def chat(
@@ -55,6 +59,7 @@ class LLMAdapter(Protocol):
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.7,
         max_tokens: int | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResponse: ...
 
     def format_tools(self, tools: list[ToolSpec]) -> list[dict[str, Any]]: ...

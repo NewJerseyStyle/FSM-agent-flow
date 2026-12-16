@@ -103,7 +103,7 @@ uv run python -m pytest tests/ -v
 - `ctx.llm.chat(messages)` — single LLM call, manual tool handling
 - `ctx.shared.set(key, value)` / `ctx.shared.get(key)` — cross-state data
 - `run_ooda(ctx, task, tools, max_cycles)` — nested OODA agent in a state
-- `wf.context.to_dict()` / `WorkflowContext.from_dict(d)` — persistence
+- `wf.context.to_dict()` / `WorkflowContext.from_dict(d)` — persistence; `Workflow(..., context=ctx)` resumes from a saved context
 - `return {"_transition": "branch_name"}` — conditional routing in execute functions
 - `DecisionModelValidator(DecisionModelConfig(...))` — Jev-compatible decision model as validator (Clef, Clef-flash)
 - `make_baml_execute("FnName")` / `BamlValidator()` — optional BAML integration (requires `baml generate`)

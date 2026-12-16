@@ -38,6 +38,7 @@ retry_policy JudgeRetry {
 function ValidateKeyResults(
   state: StateContext,
   key_results: KeyResultSpec[],
+  input: string?,
   feedback: string?
 ) -> JudgeResult {
   client JudgeClient
@@ -48,6 +49,13 @@ function ValidateKeyResults(
 
     State: {{ state.state_name }}
     Objective: {{ state.objective }}
+
+    {% if input %}
+    The input this state received:
+    ---
+    {{ input }}
+    ---
+    {% endif %}
 
     Output to validate:
     ---

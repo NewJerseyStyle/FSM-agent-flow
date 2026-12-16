@@ -306,17 +306,22 @@ Build your own by implementing the `LLMAdapter` protocol — see `docs/claude/ru
 
 ### Persistence
 
-`WorkflowContext` is serializable for save/resume:
+`WorkflowContext` is serializable, and a `Workflow` can be rebuilt from a
+saved context at its saved position:
 
 ```python
-# Save
+# Save (records shared state, history, current state, finished flag)
 data = wf.context.to_dict()
 json.dump(data, open("checkpoint.json", "w"))
 
-# Resume
-data = json.load(open("checkpoint.json"))
-ctx = WorkflowContext.from_dict(data)
+# Resume: rebuild the same workflow definition, hand it the saved context
+ctx = WorkflowContext.from_dict(json.load(open("checkpoint.json")))
+wf = Workflow(objective=..., states=..., transitions=..., llm=llm, context=ctx)
+result = wf.run()  # continues from the saved state; no-op if finished
 ```
+
+Savefiles from older versions without `current_state` are supported: the next
+state is re-derived from the last history entry.
 
 ## Examples
 

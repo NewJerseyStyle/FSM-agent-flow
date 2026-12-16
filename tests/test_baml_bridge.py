@@ -160,6 +160,27 @@ class TestBamlValidator:
         result = v.validate(state, "out", make_ctx())
         assert result.passed
 
+    def test_include_input_opt_in(self):
+        calls = []
+
+        class Client:
+            def ValidateKeyResults(self, state, key_results, feedback=None, input=None):
+                calls.append(input)
+                return FakeJudgeResult({kr["name"]: True for kr in key_results})
+
+        state = StateSpec(
+            name="s",
+            objective="x",
+            key_results=[KeyResult("kr", "Judge me")],
+        )
+        BamlValidator(client=Client()).validate(state, "out", make_ctx("user request"))
+        assert calls == [None]  # not passed by default
+
+        BamlValidator(client=Client(), include_input=True).validate(
+            state, "out", make_ctx("user request")
+        )
+        assert calls[-1] == "user request"
+
 
 def module_level_execute(ctx):
     return "hi"

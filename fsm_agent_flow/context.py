@@ -64,11 +64,17 @@ class ExecutionContext:
 
 @dataclass
 class WorkflowContext:
-    """Top-level workflow context. Serializable for persistence/resumption."""
+    """Top-level workflow context. Serializable for persistence/resumption.
+
+    ``current_state`` and ``finished`` record the runtime position so a
+    ``Workflow`` can be rebuilt mid-flight via ``Workflow(..., context=...)``.
+    """
 
     objective: str
     shared: SharedContext = field(default_factory=SharedContext)
     history: list[StateOutput] = field(default_factory=list)
+    current_state: str | None = None
+    finished: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -82,6 +88,8 @@ class WorkflowContext:
                 }
                 for h in self.history
             ],
+            "current_state": self.current_state,
+            "finished": self.finished,
         }
 
     @classmethod
@@ -97,4 +105,6 @@ class WorkflowContext:
                 )
                 for h in d.get("history", [])
             ],
+            current_state=d.get("current_state"),
+            finished=bool(d.get("finished", False)),
         )
