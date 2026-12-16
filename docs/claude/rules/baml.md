@@ -55,6 +55,11 @@ Programmatic `KeyResult.check` functions run first; KRs without a `check` are
 judged by the BAML function, which must return a `JudgeResult` with
 `results: map<string, bool>`.
 
+`BamlValidator(include_input=True)` passes the state's input to the judge's
+optional `input` parameter so criteria like "reflects what the user said"
+become checkable. `ValidateKeyResults` in `baml_src/judge.baml` already
+declares it — re-run `baml generate` after editing `.baml` sources.
+
 ## JSON interchange
 
 `workflow_to_json` / `workflow_from_json` round-trip BAML nodes through the

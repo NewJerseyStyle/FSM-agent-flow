@@ -63,10 +63,16 @@ class RuleValidator:
 
 
 class LLMValidator:
-    """Uses an LLM to evaluate key results that lack programmatic checks."""
+    """Uses an LLM to evaluate key results that lack programmatic checks.
 
-    def __init__(self, llm: LLMAdapter):
+    ``include_input=True`` adds the state's input (the user's request or the
+    previous state's output) to the judge prompt, so criteria like "reflects
+    what the user said" become checkable. Off by default.
+    """
+
+    def __init__(self, llm: LLMAdapter, *, include_input: bool = False):
         self._llm = llm
+        self._include_input = include_input
 
     def validate(
         self, state: StateSpec, output: Any, context: ExecutionContext
@@ -101,8 +107,15 @@ class LLMValidator:
         # NOTE: keep in sync with DecisionModelValidator._evaluate — both turn
         # unchecked key results into a judge query over (state, output).
         prompt = (
-            f"You are a validator. The state '{state.name}' has objective: {state.objective}\n\n"
-            f"The state produced this output:\n{output}\n\n"
+            f"You are a validator. The state '{state.name}' has objective: {state.objective}\n"
+        )
+        if self._include_input and context.input is not None:
+            prompt += (
+                "\nThe input this state received (the user's request or the "
+                f"previous state's output):\n{context.input}\n"
+            )
+        prompt += (
+            f"\nThe state produced this output:\n{output}\n\n"
             f"Evaluate whether the following key results are met:\n{kr_descriptions}\n\n"
             f"Respond with ONLY valid JSON: a dict mapping each key result name to true/false.\n"
             f"Example: {{{json.dumps({kr.name: True for kr in key_results})}}}"

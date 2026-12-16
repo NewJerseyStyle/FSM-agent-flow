@@ -243,3 +243,62 @@ class TestDecisionModelValidator:
         v, _ = self.make_validator({"kr": {"yes": 0.55}}, threshold=0.5)
         result = v.validate(state, "ok", make_ctx())
         assert result.passed
+
+
+from fsm_agent_flow.llm.adapter import LLMResponse
+from fsm_agent_flow.validation import LLMValidator
+
+
+class FakeJudgeLLM:
+    """Records chat() calls and replays canned judge replies (no network)."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.calls = []
+
+    def chat(
+        self,
+        messages,
+        *,
+        tools=None,
+        temperature=0.7,
+        max_tokens=None,
+        response_format=None,
+    ):
+        self.calls.append(
+            {
+                "messages": list(messages),
+                "response_format": response_format,
+                "temperature": temperature,
+            }
+        )
+        reply = self.replies.pop(0) if self.replies else "{}"
+        return LLMResponse(content=reply)
+
+    def format_tools(self, tools):
+        return []
+
+
+class TestLLMValidator:
+    """Validator can judge against the state's input (opt-in)."""
+
+    STATE = StateSpec(
+        name="draft",
+        objective="Write a haiku about the user's pet",
+        key_results=[
+            KeyResult("length", "at least 10 chars", check=lambda o: len(str(o)) >= 10),
+            KeyResult("on_topic", "reflects what the user said"),
+        ],
+    )
+
+    def test_input_excluded_by_default(self):
+        llm = FakeJudgeLLM(['{"length": true, "on_topic": true}'])
+        LLMValidator(llm).validate(self.STATE, "a haiku text", make_ctx("My cat Mocha loves tuna"))
+        assert "Mocha" not in llm.calls[0]["messages"][0].content
+
+    def test_include_input_opt_in(self):
+        llm = FakeJudgeLLM(['{"length": true, "on_topic": true}'])
+        LLMValidator(llm, include_input=True).validate(
+            self.STATE, "a haiku text", make_ctx("My cat Mocha loves tuna")
+        )
+        assert "Mocha" in llm.calls[0]["messages"][0].content
