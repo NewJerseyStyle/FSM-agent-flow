@@ -116,6 +116,7 @@ class Workflow:
         llm: LLMAdapter,
         validator: Validator | None = None,
         validator_llm: LLMAdapter | None = None,
+        context: WorkflowContext | None = None,
     ):
         self._objective = objective
         self._states: dict[str, StateSpec] = {s.name: s for s in states}
@@ -139,8 +140,15 @@ class Workflow:
             raise WorkflowError("Workflow must have at least one state")
         self._current_state_name: str = initial[0].name
 
-        self._context = WorkflowContext(objective=objective)
-        self._finished = False
+        if context is not None:
+            # Resume from a saved context (see README "Persistence").
+            self._context = context
+            self._finished = bool(context.finished)
+            self._restore_position()
+        else:
+            self._context = WorkflowContext(objective=objective)
+            self._finished = False
+        self._sync_position()
 
     @property
     def current_state(self) -> str:
@@ -153,6 +161,35 @@ class Workflow:
     @property
     def context(self) -> WorkflowContext:
         return self._context
+
+    def _restore_position(self) -> None:
+        """Point the engine at the position saved in a restored context."""
+        saved = self._context.current_state
+        if saved is not None:
+            if saved not in self._states:
+                raise WorkflowError(
+                    f"Cannot restore workflow: saved state '{saved}' not found in states"
+                )
+            self._current_state_name = saved
+        elif self._context.history:
+            # Older savefiles without current_state: re-derive the next state
+            # from the last completed state's transition.
+            last = self._context.history[-1]
+            next_state = self._resolve_transition(last.state_name, last.output)
+            if next_state is None:
+                self._finished = True
+            elif next_state not in self._states:
+                raise WorkflowError(
+                    f"Cannot restore workflow: transition target '{next_state}' "
+                    f"not found in states"
+                )
+            else:
+                self._current_state_name = next_state
+
+    def _sync_position(self) -> None:
+        """Mirror the runtime position into the context so to_dict() saves it."""
+        self._context.current_state = self._current_state_name
+        self._context.finished = self._finished
 
     def _build_tool_specs(self, state: StateSpec) -> list[ToolSpec]:
         """Build ToolSpec list from a state's tool callables."""
@@ -275,6 +312,7 @@ class Workflow:
         # Advance
         if state.is_final:
             self._finished = True
+            self._sync_position()
             return
 
         next_state = self._resolve_transition(state.name, output)
@@ -284,13 +322,19 @@ class Workflow:
             if next_state not in self._states:
                 raise WorkflowError(f"Transition target '{next_state}' not found in states")
             self._current_state_name = next_state
+        self._sync_position()
 
     def run(self, initial_input: Any = None) -> WorkflowContext:
         """Run the entire workflow from start to finish.
 
-        Returns the final WorkflowContext with all state outputs.
+        Returns the final WorkflowContext with all state outputs. When
+        resuming a workflow that already has history (``context=...``), the
+        last recorded output is fed to the current state unless an explicit
+        ``initial_input`` is given.
         """
         current_input = initial_input
+        if current_input is None and self._context.history:
+            current_input = self._context.history[-1].output
         while not self._finished:
             current_input = self.step(current_input)
         return self._context
